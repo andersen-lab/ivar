@@ -75,6 +75,8 @@ bwa mem -t 32 reference.fa 1.fq 2.fq | ivar trim -b test_primers.bed -x 3 -m 30 
 
 The command above will allow you to go from alignment to consensus sequence in a single command using the bwa aligner.
 
+If the BAM file has more than one reference sequence, the first column of the BED file has to match the reference names in the BAM file. Each read is only trimmed with primers on its own reference.
+
 Example BED file
 
 ```
