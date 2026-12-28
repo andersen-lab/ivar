@@ -56,5 +56,7 @@ class IntervalTree {
 
 IntervalTree populate_amplicons(std::string pair_info_file,
                                 std::vector<primer> &primers);
+IntervalTree build_amplicon_tree(std::vector<primer> &primers,
+                                 const std::string &region);
 
 #endif

@@ -79,11 +79,19 @@ void IntervalTree::inOrder(ITNode *root) {
 // amplicon based on user-specified primer pairs
 IntervalTree populate_amplicons(std::string pair_info_file,
                                 std::vector<primer> &primers) {
+  populate_pair_indices(primers, pair_info_file);
+  return build_amplicon_tree(primers, "");
+}
+
+// Build the tree from primers whose pairs are already populated, keeping only
+// the amplicons on region. An empty region keeps every amplicon.
+IntervalTree build_amplicon_tree(std::vector<primer> &primers,
+                                 const std::string &region) {
   int amplicon_start = -1;
   int amplicon_end = -1;
   IntervalTree tree = IntervalTree();
-  populate_pair_indices(primers, pair_info_file);
   for (auto &p : primers) {
+    if (!region.empty() && p.get_region() != region) continue;
     if (p.get_strand() == '+') {
       if (p.get_pair_indice() != -1) {
         amplicon_start = p.get_start();

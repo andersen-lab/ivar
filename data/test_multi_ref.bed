@@ -1,0 +1,5 @@
+segA	0	20	A_1_LEFT	60	+
+segA	280	300	A_1_RIGHT	60	-
+segB	0	12	B_1_LEFT	60	+
+segB	388	400	B_1_RIGHT	60	-
+segB	105	130	B_2_LEFT	60	+

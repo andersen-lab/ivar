@@ -405,7 +405,7 @@ void get_overlapping_primers(bam1_t *r, std::vector<primer> &primers,
   int high = primers.size();
   // then we iterate and push what fits
   int loc_exact = binary_search(primers, start_pos, low,
-                 high);
+                 high - 1);
   primer possible_match;
   if(loc_exact >= low && loc_exact < high){ 
       possible_match = primers[loc_exact]; 
@@ -511,6 +511,38 @@ int get_bigger_primer(std::vector<primer> primers) {
     }
   }
   return max_primer_len;
+}
+
+// Split primers by the reference they are on, indexed like the BAM header.
+// With a single reference there is nothing to tell apart, so all primers are
+// kept even if the BED file uses another name for it.
+std::vector<std::vector<primer>> get_primers_by_reference(
+    std::vector<primer> &primers, sam_hdr_t *header) {
+  std::vector<std::vector<primer>> ref_primers(header->n_targets);
+  if (header->n_targets == 1) {
+    ref_primers[0] = primers;
+    return ref_primers;
+  }
+  std::map<std::string, int> ref_index;
+  for (int i = 0; i < header->n_targets; ++i) {
+    ref_index[header->target_name[i]] = i;
+  }
+  uint32_t not_found = 0;
+  for (auto &p : primers) {
+    std::map<std::string, int>::iterator it = ref_index.find(p.get_region());
+    if (it != ref_index.end()) {
+      ref_primers[it->second].push_back(p);
+    } else {
+      not_found++;
+    }
+  }
+  if (not_found > 0) {
+    std::cerr << "WARNING: " << not_found
+              << " primers in the BED file are on a reference that is not in "
+                 "the BAM header and will not be used"
+              << std::endl;
+  }
+  return ref_primers;
 }
 
 // check if read is enveloped by any of the amplicons
@@ -620,6 +652,24 @@ int trim_bam_qual_primer(std::string bam, std::string bed, std::string bam_out,
   std::vector<primer> overlapping_primers;
   std::vector<primer>::iterator cit;
   bool primer_trimmed = false;
+  int32_t tid = 0;
+
+  // Only primers and amplicons on the same reference as a read apply to it
+  std::vector<std::vector<primer>> ref_primers =
+      get_primers_by_reference(primers, header);
+  std::vector<std::vector<primer>> ref_sorted_primers;
+  std::vector<IntervalTree> ref_amplicons;
+  for (int i = 0; i < header->n_targets; ++i) {
+    ref_sorted_primers.push_back(
+        insertionSort(ref_primers[i], ref_primers[i].size()));
+    IntervalTree ref_tree;
+    if (header->n_targets == 1) {
+      ref_tree = amplicons;
+    } else if (!ref_primers[i].empty()) {
+      ref_tree = build_amplicon_tree(primers, header->target_name[i]);
+    }
+    ref_amplicons.push_back(ref_tree);
+  }
 
   std::vector<bam1_t *> alns;
   bam1_t *tmp_aln = bam_init1();
@@ -639,19 +689,18 @@ int trim_bam_qual_primer(std::string bam, std::string bed, std::string bam_out,
     min_length = percent_query;
     std::cerr << "Minimum Read Length based on " << read_itr << " reads: " << min_length << std::endl;
   }
-  std::vector<primer> sorted_primers = insertionSort(primers, primers.size());
 
   std::vector<bam1_t *>::iterator aln_itr = alns.begin();
   // Iterate through reads
   while (iterate_aln(aln_itr, alns, header, in, aln) >= 0) {
     unmapped_flag = false;
     primer_trimmed = false;
-    get_overlapping_primers(aln, sorted_primers, overlapping_primers);
-    if ((aln->core.flag & BAM_FUNMAP) == 0) {  // If mapped
+    tid = aln->core.tid;
+    if ((aln->core.flag & BAM_FUNMAP) == 0 && tid >= 0) {  // If mapped
       // if primer pair info provided, check if read correctly overlaps with
       // atleast one amplicon
       if (!pair_info.empty()) {
-        amplicon_flag = amplicon_filter(amplicons, aln);
+        amplicon_flag = amplicon_filter(ref_amplicons[tid], aln);
         if (!amplicon_flag) {
           if (keep_for_reanalysis) {  // -k (keep) option
             aln->core.flag |= BAM_FQCFAIL;
@@ -670,7 +719,8 @@ int trim_bam_qual_primer(std::string bam, std::string bed, std::string bam_out,
           (abs(aln->core.isize) - max_primer_len) > abs(aln->core.l_qseq);
       // if reverse strand
       if ((aln->core.flag & BAM_FPAIRED) != 0 && isize_flag) {  // If paired
-        get_overlapping_primers(aln, sorted_primers, overlapping_primers);
+        get_overlapping_primers(aln, ref_sorted_primers[tid],
+                                overlapping_primers);
         if (overlapping_primers.size() >
             0) {  // If read starts before overlapping regions (?)
           primer_trimmed = true;
@@ -705,7 +755,8 @@ int trim_bam_qual_primer(std::string bam, std::string bed, std::string bam_out,
 
         // handle the unpaired reads
         // forward primer unpaired read
-        get_overlapping_primers(aln, primers, overlapping_primers, false);
+        get_overlapping_primers(aln, ref_primers[tid], overlapping_primers,
+                                false);
         if (overlapping_primers.size() > 0) {
           primer_trimmed = true;
           cand_primer = get_max_end(overlapping_primers);
@@ -719,7 +770,8 @@ int trim_bam_qual_primer(std::string bam, std::string bed, std::string bam_out,
           if (cit != primers.end()) cit->add_read_count(1);
         }
         // reverse primer unpaired read
-        get_overlapping_primers(aln, primers, overlapping_primers, true);
+        get_overlapping_primers(aln, ref_primers[tid], overlapping_primers,
+                                true);
         if (overlapping_primers.size() > 0) {
           primer_trimmed = true;
           cand_primer = get_min_start(overlapping_primers);
